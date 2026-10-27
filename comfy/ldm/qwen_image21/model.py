@@ -127,6 +127,14 @@ def _modulated_norm(norm, x, scale, prefix_len, zero):
 
 def _gated_residual(x, y, gate, prefix_len):
     g_prefix, g_target = gate
+    # In-place addcmul_ on a narrowed slice segfaults on MPS, so build the
+    # result out of place there; the arithmetic is identical.
+    if x.device.type == "mps":
+        out = x.clone()
+        out[:, prefix_len:] = x[:, prefix_len:] + y[:, prefix_len:] * g_target
+        if prefix_len:
+            out[:, :prefix_len] = x[:, :prefix_len] + y[:, :prefix_len] * g_prefix
+        return out
     x[:, prefix_len:].addcmul_(y[:, prefix_len:], g_target)
     if prefix_len:
         x[:, :prefix_len].addcmul_(y[:, :prefix_len], g_prefix)

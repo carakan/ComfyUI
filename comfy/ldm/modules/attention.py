@@ -356,7 +356,11 @@ def attention_sub_quad(query, key, value, heads, mask=None, attn_precision=None,
     kv_chunk_size = None
     query_chunk_size = None
 
-    for x in [4096, 2048, 1024, 512, 256]:
+    # MPS/Metal per-buffer limit: large fp32 attention blocks fail with "Invalid buffer
+    # size" on unified-memory AMD GPUs, because huge free-RAM otherwise selects maximal
+    # chunks. Cap chunks so a block stays well under the Metal limit.
+    chunk_candidates = [1024, 512, 256] if query.device.type == "mps" else [4096, 2048, 1024, 512, 256]
+    for x in chunk_candidates:
         count = mem_free_total / (batch_x_heads * bytes_per_token * x * 4.0)
         if count >= k_tokens:
             kv_chunk_size = k_tokens
@@ -391,6 +395,27 @@ def attention_sub_quad(query, key, value, heads, mask=None, attn_precision=None,
     else:
         hidden_states = hidden_states.unflatten(0, (-1, heads)).transpose(1,2).flatten(start_dim=2)
     return hidden_states
+
+
+@wrap_attn
+def attention_mps_math_or_sub_quad(q, k, v, heads, mask=None, attn_precision=None, skip_reshape=False, skip_output_reshape=False, **kwargs):
+    # Metal on this GPU rejects any single buffer over ~3.5GiB. The plain math
+    # path is ~2.3x faster than sub_quad's chunking when it fits (measured
+    # SD15 704x960 fp16: 33ms vs 75ms per call), but its score matrix is one
+    # flat allocation, so route per call: math below the cap, sub_quad above
+    # (e.g. SDXL 1024x1024 level-0 is ~5GiB in fp16).
+    if q.device.type == "mps":
+        if skip_reshape:
+            q_tokens, k_tokens = q.shape[2], k.shape[2]
+        else:
+            q_tokens, k_tokens = q.shape[1], k.shape[1]
+        sim_dtype = get_attn_precision(attn_precision, q.dtype) or q.dtype
+        matrix_bytes = q.shape[0] * heads * q_tokens * k_tokens * sim_dtype.itemsize
+        if matrix_bytes < 3 * 2**30:
+            return attention_basic(q, k, v, heads, mask=mask, attn_precision=attn_precision,
+                                   skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+    return attention_sub_quad(q, k, v, heads, mask=mask, attn_precision=attn_precision,
+                              skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
 
 @wrap_attn
 def attention_split(q, k, v, heads, mask=None, attn_precision=None, skip_reshape=False, skip_output_reshape=False, **kwargs):
@@ -936,8 +961,14 @@ else:
         logging.info("Using split optimization for attention")
         optimized_attention = attention_split
     else:
-        logging.info("Using sub quadratic optimization for attention, if you have memory or speed issues try using: --use-split-cross-attention")
-        optimized_attention = attention_sub_quad
+        if torch.backends.mps.is_available():
+            # Math path is ~2.3x faster than sub_quad when the score matrix fits
+            # under Metal's ~3.5GiB per-buffer limit; sub_quad above it.
+            logging.info("Using math/sub_quad hybrid attention for MPS")
+            optimized_attention = attention_mps_math_or_sub_quad
+        else:
+            logging.info("Using sub quadratic optimization for attention, if you have memory or speed issues try using: --use-split-cross-attention")
+            optimized_attention = attention_sub_quad
 
 if model_management.comfy_kitchen_attention_enabled():
     if COMFY_KITCHEN_INT8_ATTENTION_IS_AVAILABLE:

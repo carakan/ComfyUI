@@ -23,6 +23,43 @@ class CausalConv3d(ops.Conv3d):
         self._padding = 2 * self.padding[0]
         self.padding = (0, self.padding[1], self.padding[2])
 
+    def _conv_forward(self, input, weight, bias, autopad=None, *args, **kwargs):
+        # The Metal shader compiler fails on conv3d on this machine ("Failed to created
+        # pipeline state object"), while conv2d/conv1d work. Time padding is applied
+        # before this call (self.padding[0] is 0), so the conv3d can be split exactly
+        # over its time kernel into 2d/1d convs.
+        if input.device.type != "mps":
+            return super()._conv_forward(input, weight, bias, autopad=autopad, *args, **kwargs)
+        if autopad == "causal_zero":
+            weight = weight[:, :, -input.shape[2]:, :, :]
+        b, c, t, h, w = input.shape
+        kt, kh, kw = weight.shape[2:]
+        sh, sw = self.stride[1], self.stride[2]
+        if kh == 1 and kw == 1:
+            # time-only kernel: conv1d over time at every spatial location
+            x = input.permute(0, 3, 4, 1, 2).reshape(b * h * w, c, t)
+            y = F.conv1d(x, weight.reshape(weight.shape[0], weight.shape[1], kt), bias,
+                         stride=self.stride[0], padding=self.padding[0],
+                         dilation=self.dilation[0], groups=self.groups)
+            return y.reshape(b, h, w, y.shape[1], y.shape[2]).permute(0, 3, 4, 1, 2)
+        if kt == 1:
+            # one time step: per-frame 2d conv
+            x = input.permute(0, 2, 1, 3, 4).reshape(b * t, c, h, w)
+            y = F.conv2d(x, weight[:, :, 0], bias, stride=(sh, sw),
+                         padding=self.padding[1:], dilation=self.dilation[1:], groups=self.groups)
+            return y.reshape(b, t, y.shape[1], y.shape[2], y.shape[3]).permute(0, 2, 1, 3, 4)
+        # 3d kernel: sum one 2d conv per time-kernel slice
+        st, dt = self.stride[0], self.dilation[0]
+        tout = (t - (dt * (kt - 1) + 1)) // st + 1
+        out = None
+        for i in range(kt):
+            xi = input[:, :, i * dt : i * dt + (tout - 1) * st + 1 : st]
+            x = xi.permute(0, 2, 1, 3, 4).reshape(b * tout, c, h, w)
+            y = F.conv2d(x, weight[:, :, i], bias if i == 0 else None, stride=(sh, sw),
+                         padding=self.padding[1:], dilation=self.dilation[1:], groups=self.groups)
+            out = y if out is None else out + y
+        return out.reshape(b, tout, out.shape[1], out.shape[2], out.shape[3]).permute(0, 2, 1, 3, 4)
+
     def forward(self, x, cache_x=None, cache_list=None, cache_idx=None):
         if cache_list is not None:
             cache_x = cache_list[cache_idx]

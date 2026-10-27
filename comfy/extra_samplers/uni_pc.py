@@ -349,6 +349,13 @@ def model_wrapper(
     return model_fn
 
 
+def _solve(R, b):
+    """torch.linalg.solve has no MPS kernel, so solve the tiny (<=3x3) system on CPU."""
+    if R.device.type == 'mps':
+        return torch.linalg.solve(R.cpu(), b.cpu()).to(b.device)
+    return torch.linalg.solve(R, b)
+
+
 class UniPC:
     def __init__(
         self,
@@ -640,7 +647,7 @@ class UniPC:
                 if order == 2:
                     rhos_p = torch.tensor([0.5], device=b.device)
                 else:
-                    rhos_p = torch.linalg.solve(R[:-1, :-1], b[:-1])
+                    rhos_p = _solve(R[:-1, :-1], b[:-1])
         else:
             D1s = None
 
@@ -650,7 +657,7 @@ class UniPC:
             if order == 1:
                 rhos_c = torch.tensor([0.5], device=b.device)
             else:
-                rhos_c = torch.linalg.solve(R, b)
+                rhos_c = _solve(R, b)
 
         model_t = None
         if self.predict_x0:

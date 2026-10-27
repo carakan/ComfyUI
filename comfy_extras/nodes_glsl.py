@@ -9,11 +9,17 @@ import numpy as np
 import torch
 
 import nodes
-import comfy_angle
 from comfy_api.latest import ComfyExtension, io, ui
 from typing_extensions import override
 
 logger = logging.getLogger(__name__)
+
+try:
+    import comfy_angle
+except ImportError:
+    # GLSLShader needs ANGLE, which has no wheel for every platform (notably macOS
+    # x86_64). Skip registering the node instead of failing to load the module.
+    comfy_angle = None
 
 
 def _preload_angle():
@@ -32,12 +38,12 @@ def _preload_angle():
 
 # Pre-load ANGLE *before* any PyOpenGL import so that the EGL platform
 # plugin picks up ANGLE's libEGL / libGLESv2 instead of system libs.
-_preload_angle()
-os.environ.setdefault("PYOPENGL_PLATFORM", "egl")
+if comfy_angle is not None:
+    _preload_angle()
+    os.environ.setdefault("PYOPENGL_PLATFORM", "egl")
 
-
-import OpenGL
-OpenGL.USE_ACCELERATE = False
+    import OpenGL
+    OpenGL.USE_ACCELERATE = False
 
 
 def _patch_find_library():
@@ -58,10 +64,11 @@ def _patch_find_library():
     ctypes.util.find_library = _patched
 
 
-_patch_find_library()
+if comfy_angle is not None:
+    _patch_find_library()
 
-from OpenGL import EGL
-from OpenGL import GLES3 as gl
+    from OpenGL import EGL
+    from OpenGL import GLES3 as gl
 
 class SizeModeInput(TypedDict):
     size_mode: str
@@ -839,6 +846,8 @@ class GLSLShader(io.ComfyNode):
 class GLSLExtension(ComfyExtension):
     @override
     async def get_node_list(self) -> list[type[io.ComfyNode]]:
+        if comfy_angle is None:
+            return []
         return [GLSLShader]
 
 
