@@ -1,0 +1,18 @@
+# Constraint file for this host's ComfyUI venv.
+# Used as: pip install -r requirements.txt -c requirements-constraints.txt
+#
+# torch/torchvision: local custom MPS build (see ~/pytorch-build). A stock
+# wheel fails the unified-memory gate and drops ComfyUI to CPU. Never let pip
+# resolve them.
+torch==2.14.1
+torchvision==0.29.1a0+1f1a920
+numpy==2.5.3
+# Frozen: majors / API breaks outside the compatibility envelope.
+pillow==12.3.0
+kornia==0.8.3
+transformers==5.18.0
+tokenizers==0.23.2
+einops==0.8.2
+psutil==7.2.2
+spandrel==0.4.2
+av>=19.0.0,<20
