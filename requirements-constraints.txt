@@ -16,3 +16,9 @@ einops==0.8.2
 psutil==7.2.2
 spandrel==0.4.2
 av>=19.0.0,<20
+# albucore: required by albumentationsx, which controlnet_aux asks for. It
+# installs into the same `albumentations/` directory as the retired
+# albumentations 2.0.8, so the two cannot coexist, and the two want different
+# albucore versions (2.0.8 -> 0.0.24, x -> 0.2.21). Only one of them can be
+# installed, and x is the one upstream asks for now.
+albucore==0.2.21
