@@ -163,6 +163,11 @@
 
 - Reuse native ComfyUI loaders and nodes wherever possible. Extend existing
   loading paths before introducing model-specific loaders.
+- Never change the nodes of the SDCPP plugin (`custom_nodes/ComfyUI-SDCPP`):
+  not the sampler, not the loaders, not their inputs, widgets or names. That
+  plugin is the user's own and its node schemas are frozen. When a workflow
+  needs something new, add a native ComfyUI node to the workflow instead (the
+  core `ResolutionSelector`, for the size of the generated image) or ask.
 - Use standard `MODEL`, `CLIP`, and `VAE` interfaces where they fit, preferring
   the regular checkpoint loader for bundled components.
 - Package weights as single `.safetensors` files in the normal model folders;
