@@ -161,8 +161,9 @@
 
 ## Model Integration
 
-- Reuse native ComfyUI loaders and nodes wherever possible. Extend existing
-  loading paths before introducing model-specific loaders.
+- Reuse native loaders, nodes, model configuration, and state-dict processing
+  interfaces without changing shared loaders or unrelated models; convert
+  incompatible checkpoint layouts locally.
 - Never change the nodes of the SDCPP plugin (`custom_nodes/ComfyUI-SDCPP`):
   not the sampler, not the loaders, not their inputs, widgets or names. That
   plugin is the user's own and its node schemas are frozen. When a workflow
